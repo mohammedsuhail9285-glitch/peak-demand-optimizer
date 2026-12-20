@@ -1,0 +1,9 @@
+fastapi[standard]
+pandas
+numpy
+lightgbm
+scikit-learn
+pymupdf
+python-dotenv
+pytest
+httpx
