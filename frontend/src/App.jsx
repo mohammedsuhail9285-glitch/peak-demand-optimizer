@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, Flame, Gauge, IndianRupee, ShieldCheck, Wifi, WifiOff, Zap } from 'lucide-react'
+import { Activity, Flame, Gauge, IndianRupee, ShieldCheck, Zap } from 'lucide-react'
 import AlertLogPanel from './components/AlertLogPanel'
 import BillAuditPanel from './components/BillAuditPanel'
 import ForecastChart from './components/ForecastChart'
@@ -15,7 +15,6 @@ function formatTimeLabel(isoStr) {
 }
 
 export default function App() {
-  const [wsStatus, setWsStatus] = useState('CONNECTING')
   const [sanctionedKva, setSanctionedKva] = useState(500)
   const [warningLimit, setWarningLimit] = useState(450)
   const [liveKva, setLiveKva] = useState(0)
@@ -96,13 +95,8 @@ export default function App() {
 
     const connect = () => {
       if (disposed) return
-      setWsStatus('CONNECTING')
       const ws = new WebSocket(WS_URL)
       wsRef.current = ws
-
-      ws.onopen = () => {
-        if (!disposed) setWsStatus('LIVE')
-      }
 
       ws.onmessage = (event) => {
         try {
@@ -115,7 +109,6 @@ export default function App() {
 
       ws.onclose = () => {
         if (disposed) return
-        setWsStatus('OFFLINE')
         reconnectTimer = setTimeout(connect, 2500)
       }
 
@@ -171,21 +164,6 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                wsStatus === 'LIVE'
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-              }`}
-            >
-              {wsStatus === 'LIVE' ? (
-                <Wifi className="h-3.5 w-3.5 animate-pulse" />
-              ) : (
-                <WifiOff className="h-3.5 w-3.5" />
-              )}
-              WS: {wsStatus}
-            </span>
-
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs font-medium text-slate-200">
               <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
               Sanctioned: {sanctionedKva} kVA
