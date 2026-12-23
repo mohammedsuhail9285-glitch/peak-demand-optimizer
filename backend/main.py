@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from alerts import AlertManager
 from bill_parser import generate_sample_tnpdcl_pdf_bytes, parse_bill_pdf
 from simulator import LiveMeterSimulator
-from tariffs import estimate_breach_penalty, is_peak_tod
+from tariffs import estimate_breach_penalty, is_peak_tod, simulate_load_optimization
 
 load_dotenv()
 
@@ -45,6 +45,12 @@ class MeterReadingIn(BaseModel):
     power_factor: float = Field(0.92, ge=0.0, le=1.0)
     machine_id: str = "COMPRESSOR_02"
     spike_active: bool = False
+
+
+class ScheduleOptimizeIn(BaseModel):
+    shiftable_pct: float = Field(15.0, ge=0.0, le=45.0)
+    battery_kwh: float = Field(100.0, ge=0.0, le=500.0)
+    battery_kw: float = Field(60.0, ge=0.0, le=250.0)
 
 
 class PlantState:
@@ -271,6 +277,16 @@ async def parse_bill_endpoint(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     return parse_bill_pdf(pdf_bytes)
+
+
+@app.post("/api/optimize-schedule")
+def optimize_schedule(payload: ScheduleOptimizeIn) -> dict[str, Any]:
+    return simulate_load_optimization(
+        sanctioned_kva=state.sanctioned_kva,
+        shiftable_pct=payload.shiftable_pct,
+        battery_kwh=payload.battery_kwh,
+        battery_kw=payload.battery_kw,
+    )
 
 
 @app.websocket("/ws/live")

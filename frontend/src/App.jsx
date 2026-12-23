@@ -4,6 +4,7 @@ import AlertLogPanel from './components/AlertLogPanel'
 import BillAuditPanel from './components/BillAuditPanel'
 import ForecastChart from './components/ForecastChart'
 import KvaGauge from './components/KvaGauge'
+import ScheduleOptimizerPanel from './components/ScheduleOptimizerPanel'
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
 const WS_URL = API_BASE.replace(/^http/, 'ws') + '/ws/live'
@@ -277,6 +278,11 @@ export default function App() {
         <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <BillAuditPanel apiBase={API_BASE} />
           <AlertLogPanel alerts={alerts} />
+        </section>
+
+        {/* Row 3: AI Shift-Schedule & BESS Peak-Shaving Simulator */}
+        <section>
+          <ScheduleOptimizerPanel apiBase={API_BASE} />
         </section>
       </main>
     </div>

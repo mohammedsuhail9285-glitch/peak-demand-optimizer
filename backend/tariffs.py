@@ -160,3 +160,125 @@ def estimate_breach_penalty(predicted_kva: float, sanctioned_kva: float) -> dict
         "estimated_penalty_inr": round(total_penalty_risk_inr, 2),
         "risk_level": risk_level,
     }
+
+
+# Typical 24-hour industrial spinning-mill hourly demand profile (kVA)
+DEFAULT_24H_PROFILE_KVA = [
+    305.0, 298.0, 292.0, 290.0, 295.0, 315.0,  # 00:00 - 05:00 (Night)
+    435.0, 472.0, 495.0, 488.0, 415.0, 405.0,  # 06:00 - 11:00 (Morning Peak 06-10)
+    398.0, 392.0, 388.0, 395.0, 402.0, 418.0,  # 12:00 - 17:00 (Day Normal)
+    468.0, 512.0, 504.0, 462.0, 330.0, 312.0,  # 18:00 - 23:00 (Evening Peak 18-22)
+]
+
+
+def simulate_load_optimization(
+    sanctioned_kva: float = 500.0,
+    shiftable_pct: float = 15.0,
+    battery_kwh: float = 100.0,
+    battery_kw: float = 60.0,
+) -> dict[str, Any]:
+    """Simulate 24-hour ToD load shifting + BESS peak shaving under TNPDCL HT-I rules."""
+    sanctioned_kva = max(50.0, float(sanctioned_kva))
+    shift_ratio = max(0.0, min(0.45, float(shiftable_pct) / 100.0))
+    battery_kwh = max(0.0, float(battery_kwh))
+    battery_kw = max(0.0, float(battery_kw))
+
+    scale = sanctioned_kva / 500.0
+    baseline_kva = [round(v * scale, 1) for v in DEFAULT_24H_PROFILE_KVA]
+
+    # Step 1: Shift deferrable load from peak ToD hours (06-10, 18-22) to night hours (22-05)
+    peak_hours = [h for h in range(24) if (6 <= h < 10) or (18 <= h < 22)]
+    night_hours = [h for h in range(24) if h >= 22 or h < 5]
+
+    shifted_kva = list(baseline_kva)
+    total_shifted_energy = 0.0
+    for h in peak_hours:
+        delta = shifted_kva[h] * shift_ratio
+        shifted_kva[h] -= delta
+        total_shifted_energy += delta
+
+    night_add_per_hour = total_shifted_energy / max(1, len(night_hours))
+    for h in night_hours:
+        shifted_kva[h] += night_add_per_hour
+
+    # Step 2: BESS peak-shaving dispatch (charge at night, discharge during highest peak hours)
+    optimized_kva = list(shifted_kva)
+    if battery_kwh > 0 and battery_kw > 0:
+        usable_kwh = battery_kwh * 0.90  # 90% usable DoD/efficiency
+        target_cap = BILLABLE_MD_FLOOR_RATIO * sanctioned_kva
+        # Discharge during hours above target_cap (highest first)
+        discharge_hours = sorted(
+            [h for h in range(24) if optimized_kva[h] > target_cap],
+            key=lambda h: optimized_kva[h],
+            reverse=True,
+        )
+        remaining_energy = usable_kwh
+        discharged_total = 0.0
+        for h in discharge_hours:
+            if remaining_energy <= 0:
+                break
+            needed = optimized_kva[h] - target_cap
+            shave = min(needed, battery_kw, remaining_energy)
+            optimized_kva[h] -= shave
+            remaining_energy -= shave
+            discharged_total += shave
+
+        # Recharge from night hours
+        if discharged_total > 0:
+            charge_per_hour = discharged_total / max(1, len(night_hours))
+            for h in night_hours:
+                optimized_kva[h] += charge_per_hour
+
+    optimized_kva = [round(v, 1) for v in optimized_kva]
+
+    def _monthly_cost(hourly_kva: list[float]) -> dict[str, float]:
+        pf = 0.93
+        daily_energy_cost = 0.0
+        for h, kva in enumerate(hourly_kva):
+            kwh = kva * pf
+            if (6 <= h < 10) or (18 <= h < 22):
+                rate = BASE_ENERGY_RATE_INR * (1.0 + TOD_PEAK_SURCHARGE_RATE)
+            elif h >= 22 or h < 5:
+                rate = BASE_ENERGY_RATE_INR * (1.0 - TOD_NIGHT_REBATE_RATE)
+            else:
+                rate = BASE_ENERGY_RATE_INR
+            daily_energy_cost += kwh * rate
+
+        monthly_energy = daily_energy_cost * 30.0
+        peak_md = max(hourly_kva)
+        billable_md = max(peak_md, BILLABLE_MD_FLOOR_RATIO * sanctioned_kva)
+        excess_md = max(0.0, peak_md - sanctioned_kva)
+        monthly_md_cost = (billable_md * MD_RATE_INR_PER_KVA) + (
+            excess_md * MD_RATE_INR_PER_KVA * EXCESS_MD_MULTIPLIER
+        )
+        return {
+            "peak_md_kva": round(peak_md, 1),
+            "monthly_energy_inr": round(monthly_energy, 2),
+            "monthly_md_inr": round(monthly_md_cost, 2),
+            "monthly_total_inr": round(monthly_energy + monthly_md_cost, 2),
+        }
+
+    base_cost = _monthly_cost(baseline_kva)
+    opt_cost = _monthly_cost(optimized_kva)
+    monthly_savings = max(0.0, round(base_cost["monthly_total_inr"] - opt_cost["monthly_total_inr"], 2))
+    peak_shaved_kva = max(0.0, round(base_cost["peak_md_kva"] - opt_cost["peak_md_kva"], 1))
+    peak_reduction_pct = round(
+        (peak_shaved_kva / max(1.0, base_cost["peak_md_kva"])) * 100.0, 1
+    )
+
+    hours = [f"{h:02d}:00" for h in range(24)]
+    return {
+        "hours": hours,
+        "baseline_kva": baseline_kva,
+        "optimized_kva": optimized_kva,
+        "sanctioned_kva": sanctioned_kva,
+        "warning_limit_kva": round(BILLABLE_MD_FLOOR_RATIO * sanctioned_kva, 1),
+        "baseline_summary": base_cost,
+        "optimized_summary": opt_cost,
+        "savings": {
+            "monthly_savings_inr": monthly_savings,
+            "annual_savings_inr": round(monthly_savings * 12.0, 2),
+            "peak_shaved_kva": peak_shaved_kva,
+            "peak_reduction_pct": peak_reduction_pct,
+        },
+    }

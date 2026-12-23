@@ -111,3 +111,16 @@ def test_parse_bill_sample_endpoint() -> None:
         assert body["charges_inr"]["total_bill"] > 0
         assert body["charges_inr"]["avoidable_waste"] > 0
         assert len(body["recommendations"]) > 0
+
+
+def test_optimize_schedule_endpoint() -> None:
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/optimize-schedule",
+            json={"shiftable_pct": 20.0, "battery_kwh": 120.0, "battery_kw": 70.0},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["hours"]) == 24
+        assert body["optimized_summary"]["peak_md_kva"] < body["baseline_summary"]["peak_md_kva"]
+        assert body["savings"]["monthly_savings_inr"] > 0
