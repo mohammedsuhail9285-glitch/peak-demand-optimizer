@@ -21,6 +21,7 @@ from alerts import AlertManager
 from bill_parser import generate_sample_tnpdcl_pdf_bytes, parse_bill_pdf
 from simulator import LiveMeterSimulator
 from tariffs import estimate_breach_penalty, is_peak_tod, simulate_load_optimization
+from waste_detective import EnergyWasteDetective
 
 load_dotenv()
 
@@ -61,6 +62,7 @@ class PlantState:
         self.warning_limit_kva = WARNING_LIMIT_KVA
         self.simulator = LiveMeterSimulator(sanctioned_kva=self.sanctioned_kva)
         self.alerts = AlertManager(cooldown_minutes=15)
+        self.waste_detective = EnergyWasteDetective(sanctioned_kva=self.sanctioned_kva)
         self.window: deque[dict[str, Any]] = deque(maxlen=60)
         self.ws_clients: set[WebSocket] = set()
         self.model: Any = None
@@ -287,6 +289,29 @@ def optimize_schedule(payload: ScheduleOptimizeIn) -> dict[str, Any]:
         battery_kwh=payload.battery_kwh,
         battery_kw=payload.battery_kw,
     )
+
+
+@app.post("/api/waste-detective/analyze")
+def analyze_energy_waste(
+    source: str = Query("combined", pattern="^(live|historical|combined)$"),
+) -> dict[str, Any]:
+    return state.waste_detective.analyze(
+        live_readings=list(state.window),
+        source_mode=source,
+    )
+
+
+@app.get("/api/waste-detective/reports")
+def list_waste_reports(limit: int = Query(20, ge=1, le=100)) -> list[dict[str, Any]]:
+    return state.waste_detective.list_reports(limit=limit)
+
+
+@app.get("/api/waste-detective/reports/{report_id}")
+def get_waste_report(report_id: str) -> dict[str, Any]:
+    report = state.waste_detective.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Waste detection report not found.")
+    return report
 
 
 @app.websocket("/ws/live")

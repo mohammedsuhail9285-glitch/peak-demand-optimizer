@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, Flame, Gauge, IndianRupee, ShieldCheck, Zap } from 'lucide-react'
 import AlertLogPanel from './components/AlertLogPanel'
 import BillAuditPanel from './components/BillAuditPanel'
+import EnergyWasteDetectivePanel from './components/EnergyWasteDetectivePanel'
 import ForecastChart from './components/ForecastChart'
 import KvaGauge from './components/KvaGauge'
 import ScheduleOptimizerPanel from './components/ScheduleOptimizerPanel'
@@ -283,6 +284,11 @@ export default function App() {
         {/* Row 3: AI Shift-Schedule & BESS Peak-Shaving Simulator */}
         <section>
           <ScheduleOptimizerPanel apiBase={API_BASE} />
+        </section>
+
+        {/* Row 4: AI Energy Waste Detective */}
+        <section>
+          <EnergyWasteDetectivePanel apiBase={API_BASE} />
         </section>
       </main>
     </div>

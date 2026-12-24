@@ -18,6 +18,7 @@ from tariffs import (  # noqa: E402
     estimate_breach_penalty,
     is_peak_tod,
 )
+from waste_detective import EnergyWasteDetective  # noqa: E402
 
 
 def test_is_peak_tod() -> None:
@@ -124,3 +125,62 @@ def test_optimize_schedule_endpoint() -> None:
         assert len(body["hours"]) == 24
         assert body["optimized_summary"]["peak_md_kva"] < body["baseline_summary"]["peak_md_kva"]
         assert body["savings"]["monthly_savings_inr"] > 0
+
+
+def test_waste_detective_unit_and_sqlite(tmp_path: Path) -> None:
+    db_file = tmp_path / "test_waste.db"
+    detective = EnergyWasteDetective(db_path=db_file, sanctioned_kva=500.0)
+
+    # Inject abnormal peak + poor PF + off-shift excess readings
+    synthetic_live = [
+        {
+            "timestamp": "2026-12-20T01:15:00+00:00",  # Night / Sunday off-shift
+            "kw": 440.0,
+            "kva": 525.0,
+            "power_factor": 0.838,
+            "machine_id": "COMPRESSOR_02",
+        },
+        {
+            "timestamp": "2026-12-20T01:16:00+00:00",
+            "kw": 430.0,
+            "kva": 512.0,
+            "power_factor": 0.840,
+            "machine_id": "COMPRESSOR_02",
+        },
+    ]
+    report = detective.analyze(live_readings=synthetic_live, source_mode="live")
+    categories = {issue["category"] for issue in report["issues"]}
+    assert "Abnormal Peak Usage" in categories
+    assert "Poor Power Factor" in categories
+    assert "Unnecessary Off-Shift Consumption" in categories
+    assert report["summary"]["overall_severity"] in ("High", "Critical")
+    assert report["summary"]["total_estimated_monthly_loss_inr"] > 0
+
+    history = detective.list_reports(limit=5)
+    assert len(history) == 1
+    assert history[0]["report_id"] == report["report_id"]
+
+    loaded = detective.get_report(report["report_id"])
+    assert loaded is not None
+    assert loaded["report_id"] == report["report_id"]
+
+
+def test_waste_detective_endpoints() -> None:
+    with TestClient(app) as client:
+        analyze_resp = client.post("/api/waste-detective/analyze?source=combined")
+        assert analyze_resp.status_code == 200
+        report = analyze_resp.json()
+        assert report["report_id"].startswith("WD-")
+        assert report["summary"]["readings_analyzed"] > 0
+
+        list_resp = client.get("/api/waste-detective/reports")
+        assert list_resp.status_code == 200
+        reports = list_resp.json()
+        assert any(r["report_id"] == report["report_id"] for r in reports)
+
+        get_resp = client.get(f"/api/waste-detective/reports/{report['report_id']}")
+        assert get_resp.status_code == 200
+        assert get_resp.json()["report_id"] == report["report_id"]
+
+        missing_resp = client.get("/api/waste-detective/reports/WD-DOESNOTEXIST")
+        assert missing_resp.status_code == 404
